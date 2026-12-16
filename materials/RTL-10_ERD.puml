@@ -1,0 +1,91 @@
+@startuml RTL-10_ERD
+title Данные частичного возврата
+hide circle
+hide methods
+skinparam defaultFontName Arial
+skinparam defaultFontSize 15
+
+entity "Снимок заказа\norder_snapshot" as orders #EFF5FA {
+  * order_snapshot_id : UUID <<PK>>
+  --
+  * source_order_ref : VARCHAR(64)
+  * source_version : VARCHAR(32)
+  * currency : CHAR(3)
+  * payment_ref : VARCHAR(64)
+  * loyalty_account_ref : VARCHAR(64)
+}
+
+entity "Позиция заказа\norder_item_snapshot" as order_items #EFF5FA {
+  * order_item_snapshot_id : UUID <<PK>>
+  --
+  * order_snapshot_id : UUID <<FK>>
+  * source_item_ref : VARCHAR(64)
+  * purchased_qty : INTEGER
+  * promo_share_minor : BIGINT
+  * paid_money_minor : BIGINT
+  * spent_points : INTEGER
+  * earned_points : INTEGER
+}
+
+entity "Возврат\nrefund" as refunds #EFF5FA {
+  * refund_id : UUID <<PK>>
+  --
+  * order_snapshot_id : UUID <<FK>>
+  * status : VARCHAR(32)
+  * created_at : TIMESTAMPTZ
+    confirmation_key : UUID <<UQ>>
+}
+
+entity "Позиция возврата\nrefund_item" as refund_items #EFF5FA {
+  * refund_item_id : UUID <<PK>>
+  --
+  * refund_id : UUID <<FK>>
+  * order_item_snapshot_id : UUID <<FK>>
+  * returned_qty : INTEGER
+  * money_minor : BIGINT
+  * points_to_restore : INTEGER
+  * earned_points_to_reverse : INTEGER
+}
+
+entity "Операция возврата\nrefund_operation" as operations #EFF5FA {
+  * operation_id : UUID <<PK>>
+  --
+  * refund_id : UUID <<FK>>
+  * kind : VARCHAR(8)
+  * operation_key : UUID <<UQ>>
+  * status : VARCHAR(32)
+    provider_ref : VARCHAR(64)
+  * updated_at : TIMESTAMPTZ
+}
+
+entity "Событие аудита\naudit_event" as audit #EFF5FA {
+  * event_id : UUID <<PK>>
+  --
+    refund_id : UUID <<FK>>
+  * source_order_ref : VARCHAR(64)
+  * staff_id : VARCHAR(64)
+  * role_code : VARCHAR(32)
+  * action : VARCHAR(32)
+  * result : VARCHAR(32)
+    reason : VARCHAR(128)
+  * happened_at : TIMESTAMPTZ
+}
+
+orders ||--|{ order_items
+orders ||--o{ refunds
+refunds ||--|{ refund_items
+order_items ||--o{ refund_items
+refunds ||--o{ operations
+refunds |o--o{ audit
+
+note bottom of operations
+  Два вида: MONEY и POINTS.
+  На возврат не больше одной операции каждого вида.
+  Суммы берутся из позиций возврата.
+end note
+
+note bottom of audit
+  При отказе в доступе refund_id пуст:
+  сохраняется идентификатор из запроса.
+end note
+@enduml

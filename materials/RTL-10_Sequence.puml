@@ -1,0 +1,76 @@
+@startuml RTL-10_Sequence
+title Частичный возврат позиции — вариант Б
+skinparam defaultFontName Arial
+skinparam defaultFontSize 15
+skinparam sequenceMessageAlign center
+hide footbox
+
+actor "Кассир" as Cashier
+participant "Касса (POS)" as POS
+box "Подсистема возвратов" #EFF5FA
+  participant "API возвратов\nи расчёт" as API
+  database "БД возвратов" as DB
+  participant "Фоновый\nобработчик" as Worker
+end box
+participant "Управление\nдоступом" as IAM
+participant "Заказы" as Orders
+participant "Платежи" as Payment
+participant "Лояльность" as Loyalty
+
+Cashier -> POS : № заказа,\nпозиция, количество
+POS -> API : Синхр. · ID сотрудника,\n№ заказа, позиция,\nколичество
+API -> IAM : Синхр. · ID сотрудника,\nправа чтения и возврата
+IAM --> API : Решение и роль
+
+alt Доступ запрещён
+  API -> DB : Синхр. · аудит отказа\n(роль, заказ, время,\nID, причина)
+  API --> POS : Отказ без\nданных заказа
+  POS --> Cashier : Нет доступа
+else Доступ разрешён
+  API -> Orders : Синхр. · снимок заказа\nпо номеру
+  Orders --> API : Позиция, доля скидки,\nденьги и бонусы
+  API -> DB : Синхр. · сколько единиц\nуже возвращено
+  API -> API : Рассчитать\nпо снимку
+
+  alt Расчёт требует подтверждения
+    API -> DB : Синхр. · заявка и аудит\n«Требуется\nподтверждение»
+    API --> POS : Номер заявки и причина
+    POS --> Cashier : Передать старшему\nсотруднику
+    note over POS,API
+      Старший подтверждает исключение
+      после проверки прав.
+    end note
+  else Сумма рассчитана
+    API --> POS : Расчёт: деньги,\nбонусы, основание
+    POS --> Cashier : Суммы и объяснение
+    Cashier -> POS : Подтвердить возврат
+    POS -> API : Синхр. · ID расчёта,\nключ подтверждения
+    API -> API : Проверить право\nи остаток
+    API -> DB : Синхр. · возврат,\nдве операции и аудит\nодной транзакцией
+    API --> POS : № возврата,\n«В обработке»
+    POS --> Cashier : Показать статус
+
+    == Фоновая обработка ==
+    Worker -> DB : Синхр. · взять операции из БД
+    par Денежная операция
+      Worker -> Payment : Синхр. · платёж, сумма,\nключ операции
+      Payment --> Worker : Статус и ID операции
+    else Бонусная операция
+      Worker -> Loyalty : Синхр. · бонусный счёт, ключ,\nбаллы к возврату и отмене
+      Loyalty --> Worker : Статус и ID операции
+    end
+    note over Worker,Loyalty
+      При таймауте сначала сверить статус по ключу.
+      Повторить с тем же ключом, если это безопасно.
+      Иначе — «Требуется проверка».
+    end note
+    Worker -> DB : Синхр. · два исхода\nи общий статус
+
+    POS -> API : Синхр. · статус\nпо № возврата
+    API -> DB : Синхр. · итог денег\nи бонусов
+    DB --> API : Статусы возврата\nи операций
+    API --> POS : «Завершён», если обе\nуспешны, иначе\nтекущий статус
+    POS --> Cashier : Сообщить результат\nпокупателю
+  end
+end
+@enduml
